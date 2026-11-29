@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory;
 public class OperatorMain {
     private static final Logger log = LoggerFactory.getLogger(OperatorMain.class);
 
-    public static void main(String[] args) throws InterruptedException {
+    public static void main(String[] args) throws InterruptedException, java.io.IOException {
         log.info("Starting the Payment Hub EE Operator!");
 
         KubernetesClient client = new KubernetesClientBuilder().build();
@@ -34,6 +34,10 @@ public class OperatorMain {
 
         operator.start();
         log.info("Operator started successfully.");
+
+        // the liveness probe's endpoint: a dead CR watch restarts the pod (PHEE-543)
+        int healthPort = Integer.parseInt(System.getenv().getOrDefault("OPERATOR_HEALTH_PORT", "8080"));
+        HealthServer.start(healthPort, HealthServer.of(operator.getRuntimeInfo()));
 
         Thread.currentThread().join();
     }
