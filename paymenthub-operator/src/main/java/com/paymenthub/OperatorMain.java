@@ -32,12 +32,13 @@ public class OperatorMain {
         operator.register(reconciler);
         log.info("Reconciler {} registered.", reconciler.getClass().getSimpleName());
 
-        operator.start();
-        log.info("Operator started successfully.");
-
-        // the liveness probe's endpoint: a dead CR watch restarts the pod (PHEE-543)
+        // the liveness probe's endpoint: a dead CR watch restarts the pod (PHEE-543). Started first, so a bad
+        // port fails here, before reconciling starts; it answers 503 until the operator has started.
         int healthPort = Integer.parseInt(System.getenv().getOrDefault("OPERATOR_HEALTH_PORT", "8080"));
         HealthServer.start(healthPort, HealthServer.of(operator.getRuntimeInfo()));
+
+        operator.start();
+        log.info("Operator started successfully.");
 
         Thread.currentThread().join();
     }

@@ -9,9 +9,11 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** PHEE-543: the liveness endpoint fails once an informer stops watching. */
+@Tag("unit")
 class HealthServerTest {
 
     private HttpServer server;
@@ -20,7 +22,9 @@ class HealthServerTest {
 
     @AfterEach
     void stop() {
-        server.stop(0);
+        if (server != null) {
+            server.stop(0);
+        }
     }
 
     private HttpResponse<String> probe() throws Exception {
@@ -68,5 +72,34 @@ class HealthServerTest {
         started = false;
 
         assertEquals(503, probe().statusCode());
+    }
+
+    /** The binding to the SDK: started and every event source healthy, or not. */
+    @Test
+    void theSdksRuntimeInfoDecides() {
+        HealthServer.Health health = HealthServer.of(new io.javaoperatorsdk.operator.RuntimeInfo(new io.javaoperatorsdk.operator.Operator()) {
+
+            @Override
+            public boolean isStarted() {
+                return started;
+            }
+
+            @Override
+            public boolean allEventSourcesAreHealthy() {
+                return healthy;
+            }
+
+            @Override
+            public java.util.Map<String, java.util.Map<String, io.javaoperatorsdk.operator.health.EventSourceHealthIndicator>> unhealthyEventSources() {
+                return java.util.Map.of("PaymentHubDeploymentController", java.util.Map.of());
+            }
+        });
+        server = null;
+
+        assertTrue(health.started() && health.healthy());
+        healthy = false;
+        assertTrue(!health.healthy() && health.unhealthy().contains("PaymentHubDeploymentController"));
+        started = false;
+        assertTrue(!health.started());
     }
 }
