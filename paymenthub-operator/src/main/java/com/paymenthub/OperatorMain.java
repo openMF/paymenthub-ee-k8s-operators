@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory;
 public class OperatorMain {
     private static final Logger log = LoggerFactory.getLogger(OperatorMain.class);
 
-    public static void main(String[] args) throws InterruptedException {
+    public static void main(String[] args) throws InterruptedException, java.io.IOException {
         log.info("Starting the Payment Hub EE Operator!");
 
         KubernetesClient client = new KubernetesClientBuilder().build();
@@ -31,6 +31,11 @@ public class OperatorMain {
         Reconciler<PaymentHubDeployment> reconciler = new PaymentHubDeploymentController(client);
         operator.register(reconciler);
         log.info("Reconciler {} registered.", reconciler.getClass().getSimpleName());
+
+        // the liveness probe's endpoint: a dead CR watch restarts the pod (PHEE-543). Started first, so a bad
+        // port fails here, before reconciling starts; it answers 503 until the operator has started.
+        int healthPort = Integer.parseInt(System.getenv().getOrDefault("OPERATOR_HEALTH_PORT", "8080"));
+        HealthServer.start(healthPort, HealthServer.of(operator.getRuntimeInfo()));
 
         operator.start();
         log.info("Operator started successfully.");
