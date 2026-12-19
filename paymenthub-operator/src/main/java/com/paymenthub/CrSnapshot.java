@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -32,6 +33,7 @@ public final class CrSnapshot {
     private final Clock clock;
     private final Duration maxAge;
     private final AtomicReference<Listed> last = new AtomicReference<>();
+    private final AtomicBoolean agedOutReported = new AtomicBoolean();
 
     public CrSnapshot(Supplier<List<? extends HasMetadata>> lister, Clock clock, Duration maxAge) {
         this.lister = lister;
@@ -43,18 +45,41 @@ public final class CrSnapshot {
     public void refresh() {
         try {
             last.set(new Listed(lister.get(), clock.instant()));
+            agedOutReported.set(false);
         } catch (RuntimeException e) {
             log.warn("Couldn't list the CRs for the liveness check: {}", e.getMessage());
         }
     }
 
-    /** The last list if it's recent enough, else null (unknown). */
+    /**
+     * The last list if it's recent enough, else null (unknown). The first time a list ages out, a WARN says the check
+     * is suspended; the next successful list resumes it.
+     */
     public List<? extends HasMetadata> current() {
         Listed listed = last.get();
-        if (listed == null || listed.at().plus(maxAge).isBefore(clock.instant())) {
+        if (listed == null) {
+            return null;
+        }
+        if (listed.at().plus(maxAge).isBefore(clock.instant())) {
+            if (agedOutReported.compareAndSet(false, true)) {
+                log.warn("The CRs were last listed at {}, more than {} ago; the liveness check of CR changes is "
+                        + "suspended until a list succeeds", listed.at(), maxAge);
+            }
             return null;
         }
         return listed.crs();
+    }
+
+    /**
+     * {@link #refresh()} for the schedule: anything thrown, an {@link Error} included, is logged here, because a task
+     * that throws cancels {@code scheduleWithFixedDelay} and would switch the liveness check off for good.
+     */
+    void refreshAndKeepScheduled() {
+        try {
+            refresh();
+        } catch (Throwable t) {
+            log.error("Listing the CRs for the liveness check failed; trying again at the next refresh", t);
+        }
     }
 
     /** Refreshes every {@code period} on a daemon thread of its own; a hung call delays only the next refresh. */
@@ -64,7 +89,7 @@ public final class CrSnapshot {
             thread.setDaemon(true);
             return thread;
         });
-        executor.scheduleWithFixedDelay(this::refresh, 0, period.toMillis(), TimeUnit.MILLISECONDS);
+        executor.scheduleWithFixedDelay(this::refreshAndKeepScheduled, 0, period.toMillis(), TimeUnit.MILLISECONDS);
         return this;
     }
 }

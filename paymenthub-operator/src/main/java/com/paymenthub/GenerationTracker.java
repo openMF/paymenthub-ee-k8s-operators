@@ -23,6 +23,13 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class GenerationTracker {
 
+    /** {@link #staleAfter(String)}'s value for {@code 0} or {@code off}: {@link #stale} reports nothing. */
+    public static final Duration OFF = Duration.ZERO;
+
+    static final long MIN_SECONDS = 30;
+    /** A day: longer adds nothing, and a huge value would overflow {@code Instant.plus} in {@link #stale}. */
+    static final long MAX_SECONDS = 86_400;
+
     private final Duration staleAfter;
     private final Map<String, Long> seen = new ConcurrentHashMap<>();
     private final Map<String, Instant> behindSince = new ConcurrentHashMap<>();
@@ -34,13 +41,17 @@ public final class GenerationTracker {
     }
 
     /**
-     * The limit from {@code OPERATOR_STALE_AFTER_SECONDS} (whole seconds, at least 30); 120 s when unset.
+     * The limit from {@code OPERATOR_STALE_AFTER_SECONDS} (whole seconds, 30 to 86400); 120 s when unset, and
+     * {@link #OFF} for {@code 0} or {@code off}.
      *
-     * @throws IllegalArgumentException naming the variable, when the value isn't a number of seconds of at least 30
+     * @throws IllegalArgumentException naming the variable, when the value is neither off nor whole seconds in range
      */
     public static Duration staleAfter(String seconds) {
         if (seconds == null || seconds.isBlank()) {
             return Duration.ofSeconds(120);
+        }
+        if (seconds.trim().equalsIgnoreCase("off")) {
+            return OFF;
         }
         long value;
         try {
@@ -48,14 +59,21 @@ public final class GenerationTracker {
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("OPERATOR_STALE_AFTER_SECONDS must be whole seconds, not '" + seconds + "'", e);
         }
-        if (value < 30) {
-            throw new IllegalArgumentException("OPERATOR_STALE_AFTER_SECONDS must be at least 30, not " + value);
+        if (value == 0) {
+            return OFF;
+        }
+        if (value < MIN_SECONDS || value > MAX_SECONDS) {
+            throw new IllegalArgumentException("OPERATOR_STALE_AFTER_SECONDS must be from " + MIN_SECONDS + " to "
+                    + MAX_SECONDS + " seconds, or 0 or off to turn the check off, not " + value);
         }
         return Duration.ofSeconds(value);
     }
 
     /** The reconciler (or its cleanup) was given this CR. */
     public void seen(HasMetadata resource) {
+        if (staleAfter.equals(OFF)) {
+            return;
+        }
         Long generation = resource.getMetadata().getGeneration();
         if (generation != null) {
             seen.merge(resource.getMetadata().getUid(), generation, Math::max);
@@ -64,9 +82,13 @@ public final class GenerationTracker {
 
     /**
      * The CRs on the API server whose newer generation hasn't reached the reconciler for at least
-     * {@code staleAfter}, as {@code namespace/name (generation n, given m)}; empty when changes are arriving.
+     * {@code staleAfter}, as {@code namespace/name (generation n, given m)}; empty when changes are arriving, and
+     * always empty when the check is {@link #OFF}.
      */
     public synchronized List<String> stale(List<? extends HasMetadata> onServer, Instant now) {
+        if (staleAfter.equals(OFF)) {
+            return List.of();
+        }
         List<String> stale = new ArrayList<>();
         Set<String> present = new HashSet<>();
         for (HasMetadata resource : onServer) {

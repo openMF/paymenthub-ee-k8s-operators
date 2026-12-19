@@ -120,8 +120,32 @@ class GenerationTrackerTest {
         IllegalArgumentException notANumber = assertThrows(IllegalArgumentException.class,
                 () -> GenerationTracker.staleAfter("2m"));
         assertTrue(notANumber.getMessage().contains("OPERATOR_STALE_AFTER_SECONDS"));
-        assertThrows(IllegalArgumentException.class, () -> GenerationTracker.staleAfter("0"));
         assertThrows(IllegalArgumentException.class, () -> GenerationTracker.staleAfter("29"));
+    }
+
+    /** A huge value would overflow Instant.plus in stale() and break /healthz, so it is refused at startup. */
+    @Test
+    void theLimitIsAtMostADay() {
+        assertEquals(Duration.ofSeconds(86_400), GenerationTracker.staleAfter("86400"));
+        IllegalArgumentException tooLong = assertThrows(IllegalArgumentException.class,
+                () -> GenerationTracker.staleAfter("86401"));
+        assertTrue(tooLong.getMessage().contains("OPERATOR_STALE_AFTER_SECONDS"));
+        IllegalArgumentException huge = assertThrows(IllegalArgumentException.class,
+                () -> GenerationTracker.staleAfter(String.valueOf(Long.MAX_VALUE)));
+        assertTrue(huge.getMessage().contains("OPERATOR_STALE_AFTER_SECONDS"));
+    }
+
+    @Test
+    void zeroOrOffTurnsTheCheckOff() {
+        assertEquals(GenerationTracker.OFF, GenerationTracker.staleAfter("0"));
+        assertEquals(GenerationTracker.OFF, GenerationTracker.staleAfter("off"));
+        assertEquals(GenerationTracker.OFF, GenerationTracker.staleAfter(" OFF "));
+
+        GenerationTracker off = new GenerationTracker(GenerationTracker.OFF);
+        off.seen(cr("a", 1L));
+        List<PaymentHubDeployment> behind = List.of(cr("a", 9L), cr("never-given", 1L));
+        assertTrue(off.stale(behind, T0).isEmpty());
+        assertTrue(off.stale(behind, T0.plus(Duration.ofDays(365))).isEmpty());
     }
 
     @Test
