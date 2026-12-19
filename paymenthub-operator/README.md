@@ -60,6 +60,7 @@ spec:
 ```
 
 - With `jarPath`, the container runs `java -jar <jarPath>` on `image`. Env vars, probes, ConfigMaps, Services and Ingress are unchanged.
+- `spec.imagePullPolicy` applies to the image the local build runs on, the default `eclipse-temurin:21` included, so `imagePullPolicy: Never` with `spec.localDev` needs that image already on the node.
 - Without `jarPath`, the image and command are kept and only the directory is mounted. That suits static web apps, for example a `dist/` folder mounted at `/usr/share/nginx/html`.
 - Removing `localDev`, or setting `enabled: false`, puts the component back on its image at the next reconcile.
 - The Deployment carries the annotation `paymenthub.mifos.org/local-dev: <hostPath>` while a local build is in use.
