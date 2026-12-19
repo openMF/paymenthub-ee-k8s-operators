@@ -1,6 +1,8 @@
 package com.paymenthub;
 
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.time.Clock;
+import java.time.Duration;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.javaoperatorsdk.operator.Operator;
 import com.paymenthub.customresource.PaymentHubDeployment;
@@ -35,9 +37,12 @@ public class OperatorMain {
         // (PHEE-575), restart the pod. Started first, so a bad port fails here, before reconciling starts; it
         // answers 503 until the operator has started.
         int healthPort = Integer.parseInt(System.getenv().getOrDefault("OPERATOR_HEALTH_PORT", "8080"));
-        HealthServer.start(healthPort, HealthServer.of(operator.getRuntimeInfo(), reconciler.generations(),
+        Clock clock = Clock.systemUTC();
+        CrSnapshot crs = new CrSnapshot(
                 () -> client.resources(PaymentHubDeployment.class).inAnyNamespace().list().getItems(),
-                java.time.Clock.systemUTC()));
+                clock, Duration.ofSeconds(90)).startRefreshing(Duration.ofSeconds(30));
+        HealthServer.start(healthPort, HealthServer.of(operator.getRuntimeInfo(), reconciler.generations(),
+                crs::current, clock));
 
         operator.start();
         log.info("Operator started successfully.");

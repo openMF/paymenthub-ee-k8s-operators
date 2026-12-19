@@ -93,8 +93,7 @@ public class PaymentHubDeploymentController implements Reconciler<PaymentHubDepl
 
     /** OPERATOR_STALE_AFTER_SECONDS: how long a CR change may go unseen before the probe fails (default 120). */
     static java.time.Duration staleAfter() {
-        String seconds = System.getenv("OPERATOR_STALE_AFTER_SECONDS");
-        return java.time.Duration.ofSeconds(seconds == null || seconds.isBlank() ? 120 : Long.parseLong(seconds.trim()));
+        return GenerationTracker.staleAfter(System.getenv("OPERATOR_STALE_AFTER_SECONDS"));
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.paymenthub;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.paymenthub.customresource.PaymentHubDeployment;
@@ -20,8 +21,12 @@ class GenerationTrackerTest {
     private final GenerationTracker tracker = new GenerationTracker(Duration.ofMinutes(2));
 
     private static PaymentHubDeployment cr(String uid, Long generation) {
+        return cr(uid, uid, generation);
+    }
+
+    private static PaymentHubDeployment cr(String name, String uid, Long generation) {
         PaymentHubDeployment cr = new PaymentHubDeployment();
-        cr.setMetadata(new ObjectMetaBuilder().withNamespace("paymenthub").withName(uid).withUid(uid)
+        cr.setMetadata(new ObjectMetaBuilder().withNamespace("paymenthub").withName(name).withUid(uid)
                 .withGeneration(generation).build());
         return cr;
     }
@@ -73,12 +78,50 @@ class GenerationTrackerTest {
 
     @Test
     void aDeletedAndRecreatedCrIsTrackedByItsUid() {
-        tracker.seen(cr("old-uid", 7L));
-        tracker.stale(List.of(cr("old-uid", 7L)), T0);
-        List<PaymentHubDeployment> recreated = List.of(cr("new-uid", 1L));
+        tracker.seen(cr("paymenthub-ee-x", "old-uid", 7L));
+        tracker.stale(List.of(cr("paymenthub-ee-x", "old-uid", 7L)), T0);
 
-        tracker.stale(recreated, T0);
-        assertEquals(1, tracker.stale(recreated, T0.plusSeconds(120)).size());
+        // the same name, a new UID, and a lower generation: it is behind until the reconciler is given it
+        tracker.stale(List.of(cr("paymenthub-ee-x", "new-uid", 1L)), T0);
+        assertEquals(List.of("paymenthub/paymenthub-ee-x (generation 1, given 0)"),
+                tracker.stale(List.of(cr("paymenthub-ee-x", "new-uid", 1L)), T0.plusSeconds(120)));
+    }
+
+    /** A CR created and reconciled after the list was taken must keep what the reconciler was given. */
+    @Test
+    void aCrReconciledAfterTheListWasTakenIsNotForgotten() {
+        List<PaymentHubDeployment> before = List.of(cr("a", 1L));
+        tracker.seen(cr("a", 1L));
+        tracker.seen(cr("x", 1L)); // created and reconciled after `before` was listed
+
+        assertTrue(tracker.stale(before, T0).isEmpty());
+        assertTrue(tracker.stale(before, T0.plusSeconds(30)).isEmpty(), "the same list asked about twice");
+        List<PaymentHubDeployment> after = List.of(cr("a", 1L), cr("x", 1L));
+        assertTrue(tracker.stale(after, T0.plusSeconds(60)).isEmpty());
+        assertTrue(tracker.stale(List.of(cr("a", 1L), cr("x", 1L)), T0.plusSeconds(600)).isEmpty());
+    }
+
+    @Test
+    void aDeletedCrIsForgottenAfterTwoListsWithoutIt() {
+        tracker.seen(cr("gone", 5L));
+        tracker.stale(new java.util.ArrayList<PaymentHubDeployment>(), T0);
+        tracker.stale(new java.util.ArrayList<PaymentHubDeployment>(), T0.plusSeconds(30));
+
+        // if a CR with that UID came back, nothing would be remembered for it
+        tracker.stale(List.of(cr("gone", 5L)), T0.plusSeconds(60));
+        assertEquals(1, tracker.stale(List.of(cr("gone", 5L)), T0.plusSeconds(180)).size());
+    }
+
+    @Test
+    void theLimitComesFromOperatorStaleAfterSeconds() {
+        assertEquals(Duration.ofSeconds(120), GenerationTracker.staleAfter(null));
+        assertEquals(Duration.ofSeconds(120), GenerationTracker.staleAfter(" "));
+        assertEquals(Duration.ofSeconds(300), GenerationTracker.staleAfter("300"));
+        IllegalArgumentException notANumber = assertThrows(IllegalArgumentException.class,
+                () -> GenerationTracker.staleAfter("2m"));
+        assertTrue(notANumber.getMessage().contains("OPERATOR_STALE_AFTER_SECONDS"));
+        assertThrows(IllegalArgumentException.class, () -> GenerationTracker.staleAfter("0"));
+        assertThrows(IllegalArgumentException.class, () -> GenerationTracker.staleAfter("29"));
     }
 
     @Test

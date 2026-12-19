@@ -79,11 +79,12 @@ public final class HealthServer {
 
     /**
      * The SDK's view (started, and every event source watching), then the CRs' generations: a spec change on the
-     * API server that the reconciler hasn't been given within the tracker's limit. If the CRs can't be listed, only
-     * the SDK's view counts: a restart wouldn't help while the API server is unreachable.
+     * API server that the reconciler hasn't been given within the tracker's limit. The CRs come from
+     * {@link CrSnapshot}, listed in the background, so the probe never waits for the API server; while there's no
+     * recent list, only the SDK's view counts (a restart wouldn't help while the API server is unreachable).
      */
     static Health of(RuntimeInfo runtimeInfo, GenerationTracker generations,
-            Supplier<List<? extends HasMetadata>> crsOnServer, Clock clock) {
+            Supplier<List<? extends HasMetadata>> recentCrs, Clock clock) {
         return new Health() {
 
             @Override
@@ -96,11 +97,8 @@ public final class HealthServer {
                 if (!runtimeInfo.allEventSourcesAreHealthy()) {
                     return runtimeInfo.unhealthyEventSources().toString();
                 }
-                List<? extends HasMetadata> crs;
-                try {
-                    crs = crsOnServer.get();
-                } catch (RuntimeException e) {
-                    log.warn("Liveness check couldn't list the CRs, so it checks only the informers: {}", e.getMessage());
+                List<? extends HasMetadata> crs = recentCrs.get();
+                if (crs == null) {
                     return null;
                 }
                 List<String> stale = generations.stale(crs, clock.instant());

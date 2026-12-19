@@ -26,9 +26,32 @@ public final class GenerationTracker {
     private final Duration staleAfter;
     private final Map<String, Long> seen = new ConcurrentHashMap<>();
     private final Map<String, Instant> behindSince = new ConcurrentHashMap<>();
+    private Set<String> missingLastTime = Set.of();
+    private List<? extends HasMetadata> lastList;
 
     public GenerationTracker(Duration staleAfter) {
         this.staleAfter = staleAfter;
+    }
+
+    /**
+     * The limit from {@code OPERATOR_STALE_AFTER_SECONDS} (whole seconds, at least 30); 120 s when unset.
+     *
+     * @throws IllegalArgumentException naming the variable, when the value isn't a number of seconds of at least 30
+     */
+    public static Duration staleAfter(String seconds) {
+        if (seconds == null || seconds.isBlank()) {
+            return Duration.ofSeconds(120);
+        }
+        long value;
+        try {
+            value = Long.parseLong(seconds.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("OPERATOR_STALE_AFTER_SECONDS must be whole seconds, not '" + seconds + "'", e);
+        }
+        if (value < 30) {
+            throw new IllegalArgumentException("OPERATOR_STALE_AFTER_SECONDS must be at least 30, not " + value);
+        }
+        return Duration.ofSeconds(value);
     }
 
     /** The reconciler (or its cleanup) was given this CR. */
@@ -43,7 +66,7 @@ public final class GenerationTracker {
      * The CRs on the API server whose newer generation hasn't reached the reconciler for at least
      * {@code staleAfter}, as {@code namespace/name (generation n, given m)}; empty when changes are arriving.
      */
-    public List<String> stale(List<? extends HasMetadata> onServer, Instant now) {
+    public synchronized List<String> stale(List<? extends HasMetadata> onServer, Instant now) {
         List<String> stale = new ArrayList<>();
         Set<String> present = new HashSet<>();
         for (HasMetadata resource : onServer) {
@@ -62,7 +85,19 @@ public final class GenerationTracker {
             }
         }
         behindSince.keySet().retainAll(present);
-        seen.keySet().retainAll(present);
+        // A CR the reconciler records just after the list was taken is missing from that list. Forget a UID only
+        // once two different lists in a row lack it (the probe may be asked twice about the same list), so a CR
+        // created in that gap keeps what the reconciler was given.
+        if (onServer == lastList) {
+            return stale;
+        }
+        lastList = onServer;
+        Set<String> missing = new HashSet<>(seen.keySet());
+        missing.removeAll(present);
+        Set<String> gone = new HashSet<>(missing);
+        gone.retainAll(missingLastTime);
+        seen.keySet().removeAll(gone);
+        missingLastTime = missing;
         return stale;
     }
 }

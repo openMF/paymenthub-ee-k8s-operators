@@ -162,6 +162,11 @@ public class ReconcileSteps {
         crRegistry.get(name).getSpec().setImagePullPolicy(policy);
     }
 
+    @Given("the CR {string} is at generation {int}")
+    public void theCrIsAtGeneration(String name, int generation) {
+        crRegistry.get(name).getMetadata().setGeneration((long) generation);
+    }
+
     @Given("a Deployment {string} already exists in namespace {string}")
     public void aDeploymentAlreadyExists(String name, String namespace) {
         Deployment existing = new DeploymentBuilder()
@@ -299,6 +304,22 @@ public class ReconcileSteps {
     @Then("the Deployment {string} sets no imagePullPolicy")
     public void deploymentNoImagePullPolicy(String name) {
         assertThat(mainContainer(name).getImagePullPolicy()).isNull();
+    }
+
+    @When("the operator cleans up the CR {string}")
+    public void theOperatorCleansUp(String name) {
+        @SuppressWarnings("unchecked")
+        Context<PaymentHubDeployment> ctx = Mockito.mock(Context.class);
+        controller.cleanup(crRegistry.get(name), ctx);
+    }
+
+    @Then("the liveness check counts the CR {string} at generation {int} as reconciled")
+    public void livenessCountsReconciled(String name, int generation) {
+        PaymentHubDeployment onServer = crRegistry.get(name);
+        onServer.getMetadata().setGeneration((long) generation);
+        java.time.Instant later = java.time.Instant.now().plusSeconds(3600);
+        controller.generations().stale(List.of(onServer), java.time.Instant.now());
+        assertThat(controller.generations().stale(List.of(onServer), later)).isEmpty();
     }
 
     @Then("the Deployment {string} mounts host path {string} at {string}")

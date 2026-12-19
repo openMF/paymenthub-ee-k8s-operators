@@ -156,14 +156,14 @@ class HealthServerTest {
         assertNull(health.problem(), "healthy again once the reconciler is given the change");
     }
 
-    /** If the CRs can't be listed, the API server is the problem: a restart wouldn't help. */
+    /** With no recent list of the CRs, the API server is the problem: a restart wouldn't help. */
     @Test
-    void aFailedListLeavesTheInformersToDecide() {
-        HealthServer.Health health = HealthServer.of(runtimeInfo(new boolean[] {true, true}),
-                new GenerationTracker(Duration.ZERO), () -> {
-                    throw new io.fabric8.kubernetes.client.KubernetesClientException("connection refused");
-                }, Clock.systemUTC());
+    void noRecentListLeavesTheInformersToDecide() {
+        GenerationTracker generations = new GenerationTracker(Duration.ofMinutes(2));
+        HealthServer.Health health = HealthServer.of(runtimeInfo(new boolean[] {true, true}), generations,
+                () -> null, Clock.systemUTC());
 
         assertNull(health.problem());
     }
+
 }
