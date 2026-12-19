@@ -2,11 +2,15 @@ package com.paymenthub;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.javaoperatorsdk.operator.RuntimeInfo;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.util.List;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,6 +23,12 @@ import org.slf4j.LoggerFactory;
  * CR change until the pod was restarted by hand (PHEE-543). The SDK knows when an informer has stopped
  * watching; this reports it, so Kubernetes restarts the pod.
  * </p>
+ *
+ * <p>
+ * The SDK didn't notice every stall: the watch was seen looping again while it still reported every informer
+ * healthy (PHEE-575). So the probe also fails when a CR's spec change hasn't reached the reconciler in time
+ * ({@link GenerationTracker}).
+ * </p>
  */
 public final class HealthServer {
 
@@ -29,10 +39,8 @@ public final class HealthServer {
 
         boolean started();
 
-        boolean healthy();
-
-        /** What isn't healthy, for the response body and the log. */
-        String unhealthy();
+        /** What isn't healthy, for the response body and the log; null when healthy. */
+        String problem();
     }
 
     private HealthServer() {}
@@ -51,13 +59,16 @@ public final class HealthServer {
         if (!health.started()) {
             status = 503;
             body = "operator not started";
-        } else if (!health.healthy()) {
-            status = 503;
-            body = "unhealthy: " + health.unhealthy();
-            log.warn("Liveness check failed, {}", body);
         } else {
-            status = 200;
-            body = "ok";
+            String problem = health.problem();
+            if (problem != null) {
+                status = 503;
+                body = "unhealthy: " + problem;
+                log.warn("Liveness check failed, {}", body);
+            } else {
+                status = 200;
+                body = "ok";
+            }
         }
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.sendResponseHeaders(status, bytes.length);
@@ -66,8 +77,13 @@ public final class HealthServer {
         }
     }
 
-    /** The SDK's view: started, and every event source (the CR informer and the secondary ones) watching. */
-    static Health of(RuntimeInfo runtimeInfo) {
+    /**
+     * The SDK's view (started, and every event source watching), then the CRs' generations: a spec change on the
+     * API server that the reconciler hasn't been given within the tracker's limit. If the CRs can't be listed, only
+     * the SDK's view counts: a restart wouldn't help while the API server is unreachable.
+     */
+    static Health of(RuntimeInfo runtimeInfo, GenerationTracker generations,
+            Supplier<List<? extends HasMetadata>> crsOnServer, Clock clock) {
         return new Health() {
 
             @Override
@@ -76,13 +92,19 @@ public final class HealthServer {
             }
 
             @Override
-            public boolean healthy() {
-                return runtimeInfo.allEventSourcesAreHealthy();
-            }
-
-            @Override
-            public String unhealthy() {
-                return runtimeInfo.unhealthyEventSources().toString();
+            public String problem() {
+                if (!runtimeInfo.allEventSourcesAreHealthy()) {
+                    return runtimeInfo.unhealthyEventSources().toString();
+                }
+                List<? extends HasMetadata> crs;
+                try {
+                    crs = crsOnServer.get();
+                } catch (RuntimeException e) {
+                    log.warn("Liveness check couldn't list the CRs, so it checks only the informers: {}", e.getMessage());
+                    return null;
+                }
+                List<String> stale = generations.stale(crs, clock.instant());
+                return stale.isEmpty() ? null : "CR changes not reconciled: " + String.join(", ", stale);
             }
         };
     }

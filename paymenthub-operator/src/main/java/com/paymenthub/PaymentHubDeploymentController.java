@@ -66,6 +66,7 @@ public class PaymentHubDeploymentController implements Reconciler<PaymentHubDepl
     private static final Logger log = LoggerFactory.getLogger(PaymentHubDeploymentController.class);
     private final KubernetesClient kubernetesClient;
     private final boolean localDevAllowed;
+    private final GenerationTracker generations = new GenerationTracker(staleAfter());
 
     /**
      * Constructor for initializing the PaymentHubDeploymentController with the necessary Kubernetes client.
@@ -85,6 +86,17 @@ public class PaymentHubDeploymentController implements Reconciler<PaymentHubDepl
         }
     }
 
+    /** The generations this reconciler has been given, for the liveness probe (PHEE-575). */
+    public GenerationTracker generations() {
+        return generations;
+    }
+
+    /** OPERATOR_STALE_AFTER_SECONDS: how long a CR change may go unseen before the probe fails (default 120). */
+    static java.time.Duration staleAfter() {
+        String seconds = System.getenv("OPERATOR_STALE_AFTER_SECONDS");
+        return java.time.Duration.ofSeconds(seconds == null || seconds.isBlank() ? 120 : Long.parseLong(seconds.trim()));
+    }
+
     /**
      * Reconciles the custom resource by managing associated Kubernetes resources such as RBAC, Secrets, ConfigMaps,
      * Ingress, Services, and the Deployment itself. Handles the enablement and disablement of these resources
@@ -96,6 +108,7 @@ public class PaymentHubDeploymentController implements Reconciler<PaymentHubDepl
      */
     @Override
     public UpdateControl<PaymentHubDeployment> reconcile(PaymentHubDeployment resource, Context<PaymentHubDeployment> context) {
+        generations.seen(resource);
         String resourceName = resource.getMetadata().getName();
 
         // Check if the deployment is disabled
@@ -176,6 +189,7 @@ public class PaymentHubDeploymentController implements Reconciler<PaymentHubDepl
      */
     @Override
     public DeleteControl cleanup(PaymentHubDeployment resource, Context<PaymentHubDeployment> context) {
+        generations.seen(resource);
         log.info("CR {} deleted — cleaning up cluster-scoped RBAC resources.", resource.getMetadata().getName());
         DeletionUtil.deleteRbacResources(kubernetesClient, resource);
         return DeleteControl.defaultDelete();
