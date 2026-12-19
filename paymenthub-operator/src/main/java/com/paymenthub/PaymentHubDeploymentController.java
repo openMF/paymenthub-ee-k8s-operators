@@ -232,6 +232,7 @@ public class PaymentHubDeploymentController implements Reconciler<PaymentHubDepl
         ContainerBuilder containerBuilder = new ContainerBuilder()
             .withName(resource.getMetadata().getName())
             .withImage(localDev == null ? resource.getSpec().getImage() : localDevImage(resource, localDev))
+            .withImagePullPolicy(resource.getSpec().getImagePullPolicy())
             .withEnv(DeploymentUtils.createEnvironmentVariables(resource))
             .withResources(DeploymentUtils.createResourceRequirements(resource))
             .withLivenessProbe(DeploymentUtils.createProbe(resource, "liveness"))
