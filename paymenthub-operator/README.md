@@ -60,6 +60,7 @@ spec:
 ```
 
 - With `jarPath`, the container runs `java -jar <jarPath>` on `image`. Env vars, probes, ConfigMaps, Services and Ingress are unchanged.
+- `spec.imagePullPolicy` applies to the image the local build runs on, the default `eclipse-temurin:21` included, so `imagePullPolicy: Never` with `spec.localDev` needs that image already on the node.
 - Without `jarPath`, the image and command are kept and only the directory is mounted. That suits static web apps, for example a `dist/` folder mounted at `/usr/share/nginx/html`.
 - Removing `localDev`, or setting `enabled: false`, puts the component back on its image at the next reconcile.
 - The Deployment carries the annotation `paymenthub.mifos.org/local-dev: <hostPath>` while a local build is in use.
@@ -92,7 +93,7 @@ Alternatively, `./build-local-image.sh` builds and imports a `paymenthub-operato
 | `OperatorMain.java` | Entry point — builds the Fabric8 client, registers `PaymentHubDeploymentController`, starts the reconcile loop |
 | `PaymentHubDeploymentController.java` | Implements `Reconciler`/`Cleaner`; drives RBAC, Secrets, ConfigMaps, Services, Ingresses, and the Deployment (with optional init containers: TLS keystore generation, wait-for-database, wait-for-gateway) per CR; handles cluster-scoped RBAC cleanup that owner references can't |
 | `customresource/PaymentHubDeployment.java` | The CR class — `@Group("gazelle.mifos.io") @Version("v1") @Plural("paymenthubdeployments")` |
-| `customresource/PaymentHubDeploymentSpec.java` | Spec fields (Lombok-generated getters/setters): `enabled`, `image`, `replicas`, `containerPort`, `domain`, `labels`, `resources`, `livenessProbe`, `readinessProbe`, `rbacEnabled`, `secretEnabled`, `configMapEnabled`, `ingressEnabled`, `initContainerEnabled`, `waitForGatewayEnabled`, `tlsKeystoreEnabled`, `volMount` (incl. optional `volMount.mounts`: `{subPath, mountPath}` list), `ingress`, `services`, `environment`, `configMapData`, `secretData` |
+| `customresource/PaymentHubDeploymentSpec.java` | Spec fields (Lombok-generated getters/setters): `enabled`, `image`, `imagePullPolicy` (the main container's; unset keeps Kubernetes' default), `replicas`, `containerPort`, `domain`, `labels`, `resources`, `livenessProbe`, `readinessProbe`, `rbacEnabled`, `secretEnabled`, `configMapEnabled`, `ingressEnabled`, `initContainerEnabled`, `waitForGatewayEnabled`, `tlsKeystoreEnabled`, `volMount` (incl. optional `volMount.mounts`: `{subPath, mountPath}` list), `ingress`, `services`, `environment`, `configMapData`, `secretData` |
 | `customresource/PaymentHubDeploymentStatus.java` | Status fields: `availableReplicas`, `ready`, `lastAppliedImage`, `errorMessage` |
 | `utils/RbacUtils.java` | Reconciles ServiceAccount, Role, RoleBinding, ClusterRole, ClusterRoleBinding |
 | `utils/ResourceUtils.java` | Reconciles ConfigMaps (base data + `spec.configMapData` merged in) and Secrets (`spec.secretData` via `Secret.stringData`, falling back to a single `database-password` key). Neither special-cases any component by name — all per-component data comes from the CR |

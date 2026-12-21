@@ -25,6 +25,9 @@ public class PaymentHubDeploymentSpec {
     private VolMount volMount;
     private Integer replicas;
     private String image;
+    // The main container's imagePullPolicy: Always, IfNotPresent or Never. Unset leaves
+    // Kubernetes' default (Always for a :latest tag, otherwise IfNotPresent).
+    private String imagePullPolicy;
     private Integer containerPort;
     private Resources resources;
     private Probe livenessProbe;

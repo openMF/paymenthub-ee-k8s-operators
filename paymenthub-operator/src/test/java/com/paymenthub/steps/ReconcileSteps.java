@@ -157,6 +157,11 @@ public class ReconcileSteps {
         crRegistry.get(name).getSpec().setLocalDev(null);
     }
 
+    @Given("the CR {string} has imagePullPolicy {string}")
+    public void theCrHasImagePullPolicy(String name, String policy) {
+        crRegistry.get(name).getSpec().setImagePullPolicy(policy);
+    }
+
     @Given("a Deployment {string} already exists in namespace {string}")
     public void aDeploymentAlreadyExists(String name, String namespace) {
         Deployment existing = new DeploymentBuilder()
@@ -284,6 +289,16 @@ public class ReconcileSteps {
         Container c = mainContainer(name);
         assertThat(c.getImage()).isEqualTo(image);
         assertThat(String.join(" ", c.getCommand())).isEqualTo(command);
+    }
+
+    @Then("the Deployment {string} has imagePullPolicy {string}")
+    public void deploymentImagePullPolicy(String name, String policy) {
+        assertThat(mainContainer(name).getImagePullPolicy()).isEqualTo(policy);
+    }
+
+    @Then("the Deployment {string} sets no imagePullPolicy")
+    public void deploymentNoImagePullPolicy(String name) {
+        assertThat(mainContainer(name).getImagePullPolicy()).isNull();
     }
 
     @Then("the Deployment {string} mounts host path {string} at {string}")
